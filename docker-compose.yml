@@ -1,0 +1,50 @@
+# Adapted from the oCIS v8.2.4 ocis_full deployment example, with Tailscale Serve in place of Traefik:
+# https://github.com/owncloud/ocis/tree/v8.2.4/deployments/examples/ocis_full
+name: myfiles
+
+services:
+  ocis:
+    container_name: myfiles_ocis
+    image: owncloud/ocis:${OCIS_VERSION:-8.2.4}
+    entrypoint:
+      - /bin/sh
+    # ocis init generates random secrets on first start and fails harmlessly afterwards.
+    command: ["-c", "ocis init || true; exec ocis server"]
+    environment:
+      OCIS_URL: https://${OCIS_DOMAIN:?Set OCIS_DOMAIN in .env}
+      OCIS_LOG_LEVEL: ${LOG_LEVEL:-info}
+      # oCIS uses a self-signed certificate behind Tailscale Serve.
+      OCIS_INSECURE: "true"
+      PROXY_TLS: "true"
+      PROXY_HTTP_ADDR: 0.0.0.0:443
+      PROXY_ENABLE_BASIC_AUTH: "false"
+      IDM_ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set a unique admin password in .env}
+      IDM_CREATE_DEMO_USERS: "false"
+      OCIS_ADD_RUN_SERVICES: notifications
+      NOTIFICATIONS_SMTP_HOST: ${SMTP_HOST:-}
+      NOTIFICATIONS_SMTP_PORT: ${SMTP_PORT:-}
+      NOTIFICATIONS_SMTP_SENDER: ${SMTP_SENDER:-oCIS notifications <noreply@example.com>}
+      NOTIFICATIONS_SMTP_USERNAME: ${SMTP_USERNAME:-}
+      NOTIFICATIONS_SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      NOTIFICATIONS_SMTP_AUTHENTICATION: ${SMTP_AUTHENTICATION:-}
+      TZ: ${TZ:-UTC}
+    # oCIS must reach its own public URL, so resolve it to this container.
+    extra_hosts:
+      - "${OCIS_DOMAIN}:127.0.0.1"
+    ports:
+      - "127.0.0.1:9200:443"
+    volumes:
+      # create_host_path is off so an unmounted disk cannot be silently replaced by an empty directory.
+      - type: bind
+        source: ${OCIS_CONFIG_DIR:?Set OCIS_CONFIG_DIR in .env}
+        target: /etc/ocis
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OCIS_DATA_DIR:?Set OCIS_DATA_DIR in .env}
+        target: /var/lib/ocis
+        bind:
+          create_host_path: false
+    logging:
+      driver: local
+    restart: always
