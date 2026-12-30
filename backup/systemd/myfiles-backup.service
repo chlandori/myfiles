@@ -1,0 +1,19 @@
+[Unit]
+Description=Rsync backup of oCIS config and data
+Requires=docker.service
+After=docker.service
+RequiresMountsFor=/mnt/storage1 /mnt/wdred
+
+[Service]
+Type=oneshot
+User=@USER@
+# Read the UID 1000 files without ACLs or running as root.
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+ExecStart=/usr/bin/env bash @BACKUP_DIR@/backup.sh
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/mnt/wdred/owncloud-backup /tmp

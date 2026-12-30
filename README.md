@@ -87,15 +87,45 @@ Email notifications are optional. Set the `SMTP_*` values in `.env`, then run `b
 
 ## Backups and recovery
 
-**This project does not automate backups.** Back up `OCIS_CONFIG_DIR` and `OCIS_DATA_DIR` together, to separate storage. The config directory holds generated secrets that the data depends on, and the data directory relies on extended attributes, so use a tool that preserves them. Stop the stack for a consistent copy:
+The `backup/` folder provides a nightly rsync mirror of `/mnt/storage1/owncloud/` (the `config` and `data` directories) to `/mnt/wdred/owncloud-backup/current`, run by a systemd timer at 03:30 America/New_York. Replaced or deleted files are kept in `/mnt/wdred/owncloud-backup/_deleted/<date>_<time>` for 30 days.
+
+Each run copies while oCIS is running, then stops it for a short final pass so that config, data and extended attributes are consistent, and starts it again. oCIS is unavailable during that final pass. It is also restarted if the final pass fails, and is left stopped if it was not running.
+
+After the stack has started at least once, run these on the Ubuntu host as the non-root user (with Docker access) that will own the backup:
+
+```bash
+bash backup/setup.sh              # install tools, check paths, create the destination (uses sudo)
+bash backup/install.sh            # install and enable the timer (uses sudo; service runs as you)
+sudo systemctl start myfiles-backup.service   # run now; check the result before relying on the timer
+systemctl list-timers myfiles-backup.timer
+journalctl -u myfiles-backup.service
+bash backup/install.sh --uninstall
+```
+
+The service runs as your user with the `CAP_DAC_READ_SEARCH` capability, which lets it read the UID 1000 files without changing their permissions. It also lets the service read any file on the host. The copies in the backup are owned by your user. To preview a run, grant the same capability:
+
+```bash
+sudo systemd-run --pipe --wait -p User="$(id -un)" -p AmbientCapabilities=CAP_DAC_READ_SEARCH \
+  bash "$PWD/backup/backup.sh" --dry-run
+```
+
+Edit `backup/backup.conf` to change paths or retention. `SRC` must contain the `config` and `data` directories named in `.env`; run `bash backup/setup.sh` again to check this. If changing paths, also update the mount and write paths in `backup/systemd/myfiles-backup.service` and reinstall the units.
+
+### Restore
+
+Stop the stack, mirror the backup to the source, restore ownership, and start again. This **replaces** the current config and data with the backup:
 
 ```bash
 bash stop.sh
-sudo rsync -aHAX /mnt/storage1/owncloud/ /path/to/backup/owncloud/
-bash start.sh
+mountpoint /mnt/storage1 && mountpoint /mnt/wdred &&
+  sudo rsync -aHX --numeric-ids --delete /mnt/wdred/owncloud-backup/current/ /mnt/storage1/owncloud/ &&
+  sudo chown -R 1000:1000 /mnt/storage1/owncloud &&
+  bash start.sh
 ```
 
-Keep a secure copy of `.env` as well, and verify a restore on a separate test system. See the [oCIS backup guide](https://doc.owncloud.com/ocis/8.2/admin/maintenance/b-r/backup.html).
+Individual older files are under `_deleted/<date>_<time>/`, in `live` or `final` depending on which pass replaced them. oCIS stores files with internal metadata, so copying single files back is not a supported way to recover a user's file; restore config and data as a matching set.
+
+**This mirror alone is not a complete strategy.** It is on the same host, so keep another copy elsewhere. `.env` is not included; keep a secure copy of it. Verify a restore on a separate test system. See the [oCIS backup guide](https://doc.owncloud.com/ocis/8.2/admin/maintenance/b-r/backup.html).
 
 ## Updates
 
